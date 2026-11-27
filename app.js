@@ -59,6 +59,7 @@ function el(tag, attrs = {}, ...filhos) {
 }
 
 async function carregarMes() {
+  $("#titulo-mes").textContent = nomeMes(estado.comp);
   try {
     const [lancs, orc] = await Promise.all([store.listarMes(estado.comp), store.orcamento()]);
     const fila = pendentes().filter((p) => p.competencia === estado.comp).map((p) => ({ ...p, id: p._fila, pendente: true }));
