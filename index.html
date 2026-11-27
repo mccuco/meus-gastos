@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="Controle de gastos mensal: fixos e dia a dia">
+  <title>Meus Gastos</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="demo" class="aviso" hidden>Modo demonstração: os dados ficam só neste aparelho. Preencha o <code>config.js</code> para usar o Supabase.</div>
+  <div id="offline" class="aviso aviso-offline" hidden>Sem internet. Gastos novos ficam guardados e sobem quando a conexão voltar.</div>
+
+  <section id="tela-login" class="tela" hidden>
+    <form id="form-login" class="cartao login">
+      <h1>Meus Gastos</h1>
+      <label>E-mail<input name="email" type="email" autocomplete="username" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <button class="primario" type="submit">Entrar</button>
+      <p id="erro-login" class="erro" role="alert"></p>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <header class="topo">
+      <button class="seta" id="mes-ant" aria-label="Mês anterior">‹</button>
+      <h1 id="titulo-mes"></h1>
+      <button class="seta" id="mes-prox" aria-label="Próximo mês">›</button>
+    </header>
+
+    <section id="aba-mes" class="tela">
+      <div class="resumo">
+        <div class="kpi destaque">
+          <span>Sobra no mês</span>
+          <strong id="k-sobra"></strong>
+          <div class="barra"><div id="k-barra"></div></div>
+          <small id="k-uso"></small>
+        </div>
+        <div class="kpi"><span>Orçamento</span><strong id="k-orc"></strong></div>
+        <div class="kpi"><span>Fixos</span><strong id="k-fixos"></strong><small id="k-fixos-pagos"></small></div>
+        <div class="kpi"><span>Dia a dia</span><strong id="k-var"></strong><small id="k-var-qtd"></small></div>
+      </div>
+
+      <h2>Por categoria</h2>
+      <div id="categorias" class="cartao"></div>
+
+      <h2>Fixos do mês</h2>
+      <ul id="lista-fixos" class="lista cartao"></ul>
+
+      <h2>Gastos do dia a dia</h2>
+      <ul id="lista-var" class="lista cartao"></ul>
+    </section>
+
+    <section id="aba-fixos" class="tela" hidden>
+      <h2>Gastos fixos ativos</h2>
+      <p class="dica">Cada fixo gera os lançamentos dos próximos meses. Marque como pago na tela do mês.</p>
+      <ul id="lista-cad-fixos" class="lista cartao"></ul>
+      <button class="primario largo" id="novo-fixo">+ Novo gasto fixo</button>
+    </section>
+
+    <section id="aba-ajustes" class="tela" hidden>
+      <h2>Ajustes</h2>
+      <form id="form-orc" class="cartao">
+        <label>Orçamento do mês (R$)<input name="orc" inputmode="decimal" required></label>
+        <button class="primario" type="submit">Salvar orçamento</button>
+      </form>
+      <div class="cartao">
+        <label>Exportar para Excel (CSV)
+          <select id="exp-periodo">
+            <option value="mes">Mês aberto na tela</option>
+            <option value="12">Próximos 12 meses a partir do mês aberto</option>
+            <option value="ano">Ano do mês aberto (jan a dez)</option>
+          </select>
+        </label>
+        <button class="secundario" id="exportar">Baixar arquivo</button>
+      </div>
+      <div class="cartao">
+        <p id="info-conta"></p>
+        <p id="info-fila"></p>
+        <button class="secundario" id="sair">Sair</button>
+      </div>
+    </section>
+
+    <button class="fab" id="novo-gasto" aria-label="Lançar gasto">+</button>
+
+    <nav class="abas">
+      <button data-aba="mes" class="ativa">Mês</button>
+      <button data-aba="fixos">Fixos</button>
+      <button data-aba="ajustes">Ajustes</button>
+    </nav>
+  </main>
+
+  <dialog id="dlg-gasto">
+    <form id="form-gasto" method="dialog">
+      <h2 id="dlg-gasto-titulo">Lançar gasto</h2>
+      <label>Valor (R$)<input name="valor" inputmode="decimal" placeholder="0,00" required autocomplete="off"></label>
+      <label>Descrição<input name="descricao" required autocomplete="off" maxlength="80"></label>
+      <fieldset class="chips" id="chips-categoria"><legend>Categoria</legend></fieldset>
+      <label>Data<input name="data" type="date" required></label>
+      <label class="check" id="linha-pago" hidden><input name="pago" type="checkbox"> Pago</label>
+      <p class="erro" id="erro-gasto" role="alert"></p>
+      <div class="acoes">
+        <button type="button" class="perigo" id="excluir-gasto" hidden>Excluir</button>
+        <button type="button" class="secundario" value="cancel" id="cancelar-gasto">Cancelar</button>
+        <button type="submit" class="primario" value="ok">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-fixo">
+    <form id="form-fixo" method="dialog">
+      <h2 id="dlg-fixo-titulo">Novo gasto fixo</h2>
+      <div id="campos-novo">
+        <label>Descrição<input name="descricao" maxlength="80"></label>
+        <label>Categoria<select name="categoria"></select></label>
+        <label>Valor por mês (R$)<input name="valor" inputmode="decimal"></label>
+        <label>Dia do vencimento (opcional)<input name="dia" type="number" min="1" max="31"></label>
+        <label>Primeiro mês<input name="inicio" type="month"></label>
+        <label>Quantos meses<input name="meses" type="number" min="1" max="60" value="12"></label>
+      </div>
+      <div id="campos-editar" hidden>
+        <p id="fixo-info" class="dica"></p>
+        <label>Dia do vencimento<input name="dia_edit" type="number" min="1" max="31"></label>
+        <label>Novo valor por mês (R$)<input name="valor_edit" inputmode="decimal"></label>
+        <label>Valer a partir de<input name="a_partir" type="month"></label>
+        <label>Estender por mais meses<input name="estender" type="number" min="0" max="60" value="0"></label>
+      </div>
+      <p class="erro" id="erro-fixo" role="alert"></p>
+      <div class="acoes">
+        <button type="button" class="perigo" id="encerrar-fixo" hidden>Encerrar</button>
+        <button type="button" class="secundario" id="cancelar-fixo">Cancelar</button>
+        <button type="submit" class="primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

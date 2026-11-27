@@ -1,0 +1,320 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+
+export const CATEGORIAS = [
+  "Mercado", "Alimentação", "Transporte", "Combustível", "Saúde", "Casa",
+  "Moradia", "Lazer", "Educação", "Assinaturas", "Pessoal", "Outros",
+];
+
+export const modoDemo = !SUPABASE_URL || !SUPABASE_ANON_KEY;
+
+const FILA = "cg.fila";
+
+export function competenciaDe(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+export function somaMeses(comp, n) {
+  const [a, m] = comp.split("-").map(Number);
+  return competenciaDe(new Date(a, m - 1 + n, 1));
+}
+
+export function hojeISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function vencimentoDe(comp, dia) {
+  if (!dia) return null;
+  const [a, m] = comp.split("-").map(Number);
+  const ultimo = new Date(a, m, 0).getDate();
+  return `${comp.slice(0, 8)}${String(Math.min(dia, ultimo)).padStart(2, "0")}`;
+}
+
+function lerFila() {
+  try { return JSON.parse(localStorage.getItem(FILA) || "[]"); } catch { return []; }
+}
+
+function gravarFila(itens) {
+  try { localStorage.setItem(FILA, JSON.stringify(itens)); } catch { /* sem armazenamento */ }
+}
+
+export function pendentes() {
+  return lerFila();
+}
+
+function erroDeRede(e) {
+  return !navigator.onLine || /fetch|network|Failed/i.test(String(e?.message || e));
+}
+
+class SupabaseStore {
+  async iniciar() {
+    const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm");
+    this.db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true },
+    });
+  }
+
+  async sessao() {
+    const { data } = await this.db.auth.getSession();
+    return data.session;
+  }
+
+  async entrar(email, senha) {
+    const { error } = await this.db.auth.signInWithPassword({ email, password: senha });
+    if (error) throw new Error("E-mail ou senha não conferem.");
+  }
+
+  async sair() {
+    await this.db.auth.signOut();
+  }
+
+  async ok(promessa) {
+    const { data, error } = await promessa;
+    if (error) throw error;
+    return data;
+  }
+
+  listarMes(comp) {
+    return this.ok(this.db.from("lancamentos").select("*").eq("competencia", comp)
+      .order("tipo").order("data", { ascending: false, nullsFirst: false }).order("criado_em", { ascending: false }));
+  }
+
+  listarPeriodo(inicio, fimExclusivo) {
+    return this.ok(this.db.from("lancamentos").select("*")
+      .gte("competencia", inicio).lt("competencia", fimExclusivo)
+      .order("competencia").order("tipo").order("data"));
+  }
+
+  async inserirLancamento(l) {
+    try {
+      return await this.ok(this.db.from("lancamentos").insert(l).select().single());
+    } catch (e) {
+      if (!erroDeRede(e)) throw e;
+      gravarFila([...lerFila(), { ...l, _fila: crypto.randomUUID() }]);
+      return { ...l, id: null, pendente: true };
+    }
+  }
+
+  async enviarFila() {
+    const fila = lerFila();
+    if (!fila.length || !navigator.onLine) return 0;
+    let enviados = 0;
+    const resto = [];
+    for (const item of fila) {
+      const { _fila, ...l } = item;
+      try {
+        await this.ok(this.db.from("lancamentos").insert(l));
+        enviados++;
+      } catch {
+        resto.push(item);
+      }
+    }
+    gravarFila(resto);
+    return enviados;
+  }
+
+  atualizarLancamento(id, patch) {
+    return this.ok(this.db.from("lancamentos").update(patch).eq("id", id));
+  }
+
+  removerLancamento(id) {
+    return this.ok(this.db.from("lancamentos").delete().eq("id", id));
+  }
+
+  listarFixos() {
+    return this.ok(this.db.from("fixos").select("*").eq("ativo", true).order("valor", { ascending: false }));
+  }
+
+  criarFixo({ descricao, categoria, valor, dia, inicio, meses }) {
+    return this.ok(this.db.rpc("criar_fixo", {
+      p_descricao: descricao, p_categoria: categoria, p_valor: valor,
+      p_dia: dia || null, p_inicio: inicio, p_meses: meses,
+    }));
+  }
+
+  async atualizarDia(fixoId, dia) {
+    await this.ok(this.db.from("fixos").update({ dia_vencimento: dia || null }).eq("id", fixoId));
+    const futuros = await this.ok(this.db.from("lancamentos").select("id, competencia")
+      .eq("fixo_id", fixoId).eq("pago", false));
+    for (const l of futuros) {
+      await this.ok(this.db.from("lancamentos").update({ vencimento: vencimentoDe(l.competencia, dia) }).eq("id", l.id));
+    }
+  }
+
+  reajustarFixo(fixoId, valor, aPartir) {
+    return this.ok(this.db.rpc("reajustar_fixo", { p_fixo: fixoId, p_valor: valor, p_a_partir: aPartir }));
+  }
+
+  async estenderFixo(fixo, meses) {
+    const existentes = await this.ok(this.db.from("lancamentos").select("competencia")
+      .eq("fixo_id", fixo.id).order("competencia", { ascending: false }).limit(1));
+    const ultimo = existentes[0]?.competencia || competenciaDe(new Date());
+    const novos = [];
+    for (let i = 1; i <= meses; i++) {
+      const comp = somaMeses(ultimo, i);
+      novos.push({
+        competencia: comp, vencimento: vencimentoDe(comp, fixo.dia_vencimento),
+        descricao: fixo.descricao, categoria: fixo.categoria, valor: fixo.valor,
+        tipo: "fixo", fixo_id: fixo.id,
+      });
+    }
+    await this.ok(this.db.from("lancamentos").insert(novos));
+    return somaMeses(ultimo, meses);
+  }
+
+  async encerrarFixo(fixoId, aPartir) {
+    await this.ok(this.db.from("lancamentos").delete()
+      .eq("fixo_id", fixoId).eq("pago", false).gte("competencia", aPartir));
+    await this.ok(this.db.from("fixos").update({ ativo: false }).eq("id", fixoId));
+  }
+
+  async ultimoMesDoFixo(fixoId) {
+    const r = await this.ok(this.db.from("lancamentos").select("competencia")
+      .eq("fixo_id", fixoId).order("competencia", { ascending: false }).limit(1));
+    return r[0]?.competencia || null;
+  }
+
+  async orcamento() {
+    const r = await this.ok(this.db.from("config").select("orcamento_mensal").maybeSingle());
+    return r ? Number(r.orcamento_mensal) : 6000;
+  }
+
+  async salvarOrcamento(valor) {
+    const s = await this.sessao();
+    return this.ok(this.db.from("config").upsert(
+      { user_id: s.user.id, orcamento_mensal: valor, atualizado_em: new Date().toISOString() },
+      { onConflict: "user_id" },
+    ));
+  }
+}
+
+class DemoStore {
+  chave = "cg.demo";
+
+  async iniciar() {
+    if (!this.ler()) this.semear();
+  }
+
+  ler() {
+    try { return JSON.parse(localStorage.getItem(this.chave)); } catch { return null; }
+  }
+
+  gravar(d) {
+    try { localStorage.setItem(this.chave, JSON.stringify(d)); } catch { /* sem armazenamento */ }
+  }
+
+  semear() {
+    this.gravar({ fixos: [], lancamentos: [], orcamento: 6000 });
+    const inicio = competenciaDe(new Date());
+    [["Aluguel de exemplo", "Moradia", 1500, 5], ["Internet de exemplo", "Casa", 120, 10]]
+      .forEach(([descricao, categoria, valor, dia]) => this.criarFixo({ descricao, categoria, valor, dia, inicio, meses: 12 }));
+    const d = this.ler();
+    d.lancamentos.push({ id: crypto.randomUUID(), competencia: inicio, data: hojeISO(), vencimento: null,
+      descricao: "Mercado de exemplo", categoria: "Mercado", valor: 230.5, tipo: "variavel", fixo_id: null,
+      pago: true, criado_em: new Date().toISOString() });
+    this.gravar(d);
+  }
+
+  async sessao() { return { user: { email: "demonstração" } }; }
+  async entrar() {}
+  async sair() {}
+  async enviarFila() { return 0; }
+
+  async listarMes(comp) {
+    return this.ler().lancamentos.filter((l) => l.competencia === comp)
+      .sort((a, b) => a.tipo.localeCompare(b.tipo) || String(b.data).localeCompare(String(a.data)));
+  }
+
+  async listarPeriodo(inicio, fim) {
+    return this.ler().lancamentos.filter((l) => l.competencia >= inicio && l.competencia < fim)
+      .sort((a, b) => a.competencia.localeCompare(b.competencia));
+  }
+
+  async inserirLancamento(l) {
+    const d = this.ler();
+    const novo = { id: crypto.randomUUID(), fixo_id: null, vencimento: null, criado_em: new Date().toISOString(), ...l };
+    d.lancamentos.push(novo);
+    this.gravar(d);
+    return novo;
+  }
+
+  async atualizarLancamento(id, patch) {
+    const d = this.ler();
+    Object.assign(d.lancamentos.find((l) => l.id === id), patch);
+    this.gravar(d);
+  }
+
+  async removerLancamento(id) {
+    const d = this.ler();
+    d.lancamentos = d.lancamentos.filter((l) => l.id !== id);
+    this.gravar(d);
+  }
+
+  async listarFixos() {
+    return this.ler().fixos.filter((f) => f.ativo).sort((a, b) => b.valor - a.valor);
+  }
+
+  async criarFixo({ descricao, categoria, valor, dia, inicio, meses }) {
+    const d = this.ler();
+    const fixo = { id: crypto.randomUUID(), descricao, categoria, valor, dia_vencimento: dia || null, ativo: true };
+    d.fixos.push(fixo);
+    const base = competenciaDe(new Date(inicio + "T12:00:00"));
+    for (let i = 0; i < meses; i++) {
+      const comp = somaMeses(base, i);
+      d.lancamentos.push({ id: crypto.randomUUID(), competencia: comp, data: null, vencimento: vencimentoDe(comp, dia),
+        descricao, categoria, valor, tipo: "fixo", fixo_id: fixo.id, pago: false, criado_em: new Date().toISOString() });
+    }
+    this.gravar(d);
+    return fixo.id;
+  }
+
+  async atualizarDia(fixoId, dia) {
+    const d = this.ler();
+    d.fixos.find((f) => f.id === fixoId).dia_vencimento = dia || null;
+    d.lancamentos.filter((l) => l.fixo_id === fixoId && !l.pago).forEach((l) => { l.vencimento = vencimentoDe(l.competencia, dia); });
+    this.gravar(d);
+  }
+
+  async reajustarFixo(fixoId, valor, aPartir) {
+    const d = this.ler();
+    d.fixos.find((f) => f.id === fixoId).valor = valor;
+    const alvo = d.lancamentos.filter((l) => l.fixo_id === fixoId && !l.pago && l.competencia >= aPartir);
+    alvo.forEach((l) => { l.valor = valor; });
+    this.gravar(d);
+    return alvo.length;
+  }
+
+  async estenderFixo(fixo, meses) {
+    const d = this.ler();
+    const ultimo = d.lancamentos.filter((l) => l.fixo_id === fixo.id).map((l) => l.competencia).sort().pop() || competenciaDe(new Date());
+    for (let i = 1; i <= meses; i++) {
+      const comp = somaMeses(ultimo, i);
+      d.lancamentos.push({ id: crypto.randomUUID(), competencia: comp, data: null, vencimento: vencimentoDe(comp, fixo.dia_vencimento),
+        descricao: fixo.descricao, categoria: fixo.categoria, valor: fixo.valor, tipo: "fixo", fixo_id: fixo.id,
+        pago: false, criado_em: new Date().toISOString() });
+    }
+    this.gravar(d);
+    return somaMeses(ultimo, meses);
+  }
+
+  async encerrarFixo(fixoId, aPartir) {
+    const d = this.ler();
+    d.lancamentos = d.lancamentos.filter((l) => !(l.fixo_id === fixoId && !l.pago && l.competencia >= aPartir));
+    d.fixos.find((f) => f.id === fixoId).ativo = false;
+    this.gravar(d);
+  }
+
+  async ultimoMesDoFixo(fixoId) {
+    return this.ler().lancamentos.filter((l) => l.fixo_id === fixoId).map((l) => l.competencia).sort().pop() || null;
+  }
+
+  async orcamento() { return this.ler().orcamento; }
+
+  async salvarOrcamento(valor) {
+    const d = this.ler();
+    d.orcamento = valor;
+    this.gravar(d);
+  }
+}
+
+export const store = modoDemo ? new DemoStore() : new SupabaseStore();
