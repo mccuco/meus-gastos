@@ -408,6 +408,19 @@ async function iniciar() {
     }
   });
 
+  $("#form-senha").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    if (f.nova.value !== f.repete.value) return toast("As duas senhas não são iguais.");
+    try {
+      await store.trocarSenha(f.nova.value);
+      f.reset();
+      toast("Senha trocada.");
+    } catch (e) {
+      falha(e);
+    }
+  });
+
   $("#sair").onclick = async () => {
     await store.sair();
     location.reload();

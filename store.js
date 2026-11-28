@@ -68,6 +68,11 @@ class SupabaseStore {
     await this.db.auth.signOut();
   }
 
+  async trocarSenha(nova) {
+    const { error } = await this.db.auth.updateUser({ password: nova });
+    if (error) throw error;
+  }
+
   async ok(promessa) {
     const { data, error } = await promessa;
     if (error) throw error;
@@ -218,6 +223,7 @@ class DemoStore {
   async sessao() { return { user: { email: "demonstração" } }; }
   async entrar() {}
   async sair() {}
+  async trocarSenha() {}
   async enviarFila() { return 0; }
 
   async listarMes(comp) {
