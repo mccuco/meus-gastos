@@ -42,6 +42,22 @@ export function pendentes() {
   return lerFila();
 }
 
+const CACHE_CATS = "cg.categorias";
+
+function lerCacheCats() {
+  try { return JSON.parse(localStorage.getItem(CACHE_CATS) || "[]"); } catch { return []; }
+}
+
+function gravarCacheCats(lista) {
+  try { localStorage.setItem(CACHE_CATS, JSON.stringify(lista)); } catch { /* sem armazenamento */ }
+}
+
+export function nomeCategoriaValido(nome) {
+  const n = String(nome || "").trim().replace(/\s+/g, " ");
+  if (!n || n.length > 30) return null;
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
 function erroDeRede(e) {
   return !navigator.onLine || /fetch|network|Failed/i.test(String(e?.message || e));
 }
@@ -191,6 +207,34 @@ class SupabaseStore {
       { onConflict: "user_id" },
     ));
   }
+
+  async listarCategorias() {
+    try {
+      const r = await this.ok(this.db.from("categorias").select("id, nome").order("nome"));
+      gravarCacheCats(r);
+      return r;
+    } catch (e) {
+      if (erroDeRede(e)) return lerCacheCats();
+      if (/categorias/i.test(String(e?.message))) return [];
+      throw e;
+    }
+  }
+
+  async criarCategoria(nome) {
+    try {
+      return await this.ok(this.db.from("categorias").insert({ nome }).select("id, nome").single());
+    } catch (e) {
+      if (e?.code === "23505") throw new Error(`A categoria "${nome}" já existe.`);
+      if (/categorias/i.test(String(e?.message)) && !erroDeRede(e)) {
+        throw new Error("O banco ainda não tem a tabela de categorias: rode o 04-categorias.sql no Supabase.");
+      }
+      throw e;
+    }
+  }
+
+  removerCategoria(id) {
+    return this.ok(this.db.from("categorias").delete().eq("id", id));
+  }
 }
 
 class DemoStore {
@@ -319,6 +363,28 @@ class DemoStore {
   async salvarOrcamento(valor) {
     const d = this.ler();
     d.orcamento = valor;
+    this.gravar(d);
+  }
+
+  async listarCategorias() {
+    return [...(this.ler().categorias || [])].sort((a, b) => a.nome.localeCompare(b.nome));
+  }
+
+  async criarCategoria(nome) {
+    const d = this.ler();
+    d.categorias = d.categorias || [];
+    if (d.categorias.some((c) => c.nome.toLowerCase() === nome.toLowerCase())) {
+      throw new Error(`A categoria "${nome}" já existe.`);
+    }
+    const nova = { id: crypto.randomUUID(), nome };
+    d.categorias.push(nova);
+    this.gravar(d);
+    return nova;
+  }
+
+  async removerCategoria(id) {
+    const d = this.ler();
+    d.categorias = (d.categorias || []).filter((c) => c.id !== id);
     this.gravar(d);
   }
 }

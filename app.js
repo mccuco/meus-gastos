@@ -1,4 +1,4 @@
-import { store, modoDemo, CATEGORIAS, competenciaDe, somaMeses, hojeISO, pendentes } from "./store.js";
+import { store, modoDemo, CATEGORIAS, competenciaDe, somaMeses, hojeISO, pendentes, nomeCategoriaValido } from "./store.js";
 
 const $ = (s) => document.querySelector(s);
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -13,7 +13,43 @@ const estado = {
   editando: null,
   editandoFixo: null,
   categoria: "Mercado",
+  minhasCats: [],
 };
+
+function todasCategorias(incluir = null) {
+  const lista = [...CATEGORIAS];
+  const tem = (n) => lista.some((c) => c.toLowerCase() === n.toLowerCase());
+  estado.minhasCats.forEach((c) => { if (!tem(c.nome)) lista.push(c.nome); });
+  if (incluir && !tem(incluir)) lista.push(incluir);
+  return lista;
+}
+
+async function carregarCategorias() {
+  try {
+    estado.minhasCats = await store.listarCategorias();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function novaCategoria() {
+  const nome = nomeCategoriaValido(prompt("Nome da nova categoria (até 30 letras):"));
+  if (!nome) return null;
+  const existente = todasCategorias().find((c) => c.toLowerCase() === nome.toLowerCase());
+  if (existente) {
+    toast(`"${existente}" já existe.`);
+    return existente;
+  }
+  try {
+    const nova = await store.criarCategoria(nome);
+    estado.minhasCats.push(nova);
+    toast(`Categoria "${nome}" criada.`);
+    return nome;
+  } catch (e) {
+    falha(e);
+    return null;
+  }
+}
 
 function paraNumero(texto) {
   const limpo = String(texto).trim().replace(/[R$\s]/g, "");
@@ -132,10 +168,47 @@ async function marcarPago(l, pago) {
 function montarChips() {
   const caixa = $("#chips-categoria");
   caixa.querySelectorAll("button").forEach((b) => b.remove());
-  CATEGORIAS.forEach((c) => caixa.append(el("button", {
+  todasCategorias(estado.categoria).forEach((c) => caixa.append(el("button", {
     type: "button", class: c === estado.categoria ? "sel" : "",
     onclick: () => { estado.categoria = c; montarChips(); },
   }, c)));
+  caixa.append(el("button", {
+    type: "button", class: "nova",
+    onclick: async () => {
+      const nome = await novaCategoria();
+      if (nome) { estado.categoria = nome; montarChips(); }
+    },
+  }, "+ Nova"));
+}
+
+function montarSelectCategorias(select, atual) {
+  select.replaceChildren(
+    ...todasCategorias(atual).map((c) => el("option", { value: c, selected: c === atual }, c)),
+    el("option", { value: "__nova" }, "+ Nova categoria…"),
+  );
+  select.dataset.anterior = select.value;
+}
+
+async function desenharMinhasCategorias() {
+  const lista = $("#lista-cats");
+  lista.replaceChildren(...(estado.minhasCats.length
+    ? estado.minhasCats.map((c) => el("li", {},
+      el("div", { class: "info" }, el("div", {}, c.nome)),
+      el("button", {
+        class: "secundario", type: "button", "aria-label": `Remover categoria ${c.nome}`,
+        onclick: async () => {
+          if (!confirm(`Remover a categoria "${c.nome}"? Os gastos já lançados nela continuam com esse nome.`)) return;
+          try {
+            await store.removerCategoria(c.id);
+            estado.minhasCats = estado.minhasCats.filter((x) => x.id !== c.id);
+            desenharMinhasCategorias();
+            toast("Categoria removida.");
+          } catch (e) {
+            falha(e);
+          }
+        },
+      }, "Remover")))
+    : [el("li", { class: "vazio" }, "Nenhuma categoria criada. As 12 padrão sempre aparecem.")]));
 }
 
 function abrirGasto(l = null) {
@@ -238,7 +311,7 @@ async function abrirFixo(fixo = null) {
   $("#campos-editar").hidden = !fixo;
   $("#encerrar-fixo").hidden = !fixo;
   $("#dlg-fixo-titulo").textContent = fixo ? fixo.descricao : "Novo gasto fixo";
-  f.categoria.replaceChildren(...CATEGORIAS.map((c) => el("option", { value: c }, c)));
+  montarSelectCategorias(f.categoria, CATEGORIAS[0]);
   f.inicio.value = estado.comp.slice(0, 7);
   f.a_partir.value = estado.comp.slice(0, 7);
   if (fixo) {
@@ -355,6 +428,8 @@ async function desenharAjustes() {
   $("#info-conta").textContent = modoDemo ? "Modo demonstração (sem conta)." : `Conectado como ${s?.user?.email || "—"}.`;
   const fila = pendentes().length;
   $("#info-fila").textContent = fila ? `${fila} gasto(s) aguardando internet para subir.` : "Tudo sincronizado.";
+  await carregarCategorias();
+  desenharMinhasCategorias();
 }
 
 async function sincronizar() {
@@ -374,7 +449,7 @@ async function entrarNoApp() {
   $("#tela-login").hidden = true;
   $("#app").hidden = false;
   await sincronizar();
-  await carregarMes();
+  await Promise.all([carregarMes(), carregarCategorias()]);
 }
 
 async function iniciar() {
@@ -407,6 +482,17 @@ async function iniciar() {
       falha(e);
     }
   });
+
+  $("#form-fixo").categoria.addEventListener("change", async (ev) => {
+    const sel = ev.target;
+    if (sel.value !== "__nova") { sel.dataset.anterior = sel.value; return; }
+    const nome = await novaCategoria();
+    montarSelectCategorias(sel, nome || sel.dataset.anterior);
+  });
+
+  $("#nova-cat").onclick = async () => {
+    if (await novaCategoria()) desenharMinhasCategorias();
+  };
 
   $("#form-senha").addEventListener("submit", async (ev) => {
     ev.preventDefault();

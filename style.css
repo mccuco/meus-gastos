@@ -108,6 +108,9 @@ label.check input { width: 22px; height: 22px; min-height: 0; accent-color: var(
 .chips legend { font-size: .85rem; color: var(--suave); margin-bottom: 6px; padding: 0; }
 .chips button { border: 1px solid var(--linha); background: var(--fundo); color: var(--texto); border-radius: 99px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
 .chips button.sel { background: var(--marca); border-color: var(--marca); color: #fff; }
+.chips button.nova { border-style: dashed; color: var(--marca); }
+.lista li button.secundario { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
+#nova-cat { margin-bottom: 12px; }
 
 button.primario, button.secundario, button.perigo {
   font: inherit; font-weight: 600; border-radius: 10px; padding: 11px 16px; min-height: 44px; cursor: pointer; border: 1px solid transparent;
