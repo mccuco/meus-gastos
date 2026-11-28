@@ -97,10 +97,13 @@ function el(tag, attrs = {}, ...filhos) {
 async function carregarMes() {
   $("#titulo-mes").textContent = nomeMes(estado.comp);
   try {
-    const [lancs, orc] = await Promise.all([store.listarMes(estado.comp), store.orcamento()]);
+    const [lancs, orc, ajustes] = await Promise.all([
+      store.listarMes(estado.comp), store.orcamento(), store.listarAjustes(estado.comp),
+    ]);
     const fila = pendentes().filter((p) => p.competencia === estado.comp).map((p) => ({ ...p, id: p._fila, pendente: true }));
     estado.lancs = [...lancs, ...fila];
     estado.orcamento = orc;
+    estado.ajustes = ajustes;
     desenharMes();
   } catch (e) {
     falha(e);
@@ -115,8 +118,10 @@ function desenharMes() {
   const totPagos = fixos.filter((l) => l.pago).reduce((s, l) => s + Number(l.valor), 0);
   const totVar = vars.reduce((s, l) => s + Number(l.valor), 0);
   const gasto = totFixos + totVar;
-  const sobra = estado.orcamento - gasto;
-  const uso = estado.orcamento > 0 ? gasto / estado.orcamento : 0;
+  const extras = (estado.ajustes || []).reduce((s, a) => s + Number(a.valor), 0);
+  const orcMes = estado.orcamento + extras;
+  const sobra = orcMes - gasto;
+  const uso = orcMes > 0 ? gasto / orcMes : 0;
 
   $("#k-sobra").textContent = fmt(sobra);
   $("#k-sobra").parentElement.classList.toggle("negativo", sobra < 0);
@@ -125,7 +130,10 @@ function desenharMes() {
   barra.classList.toggle("alto", uso >= 0.85 && uso <= 1);
   barra.classList.toggle("estourou", uso > 1);
   $("#k-uso").textContent = `${Math.round(uso * 100)}% do orçamento comprometido (fixos + dia a dia)`;
-  $("#k-orc").textContent = fmt(estado.orcamento);
+  $("#k-orc").textContent = fmt(orcMes);
+  $("#k-orc-extra").textContent = extras
+    ? `base ${fmt(estado.orcamento)} ${extras > 0 ? "+" : "−"} ${fmt(Math.abs(extras))}`
+    : "toque para ajustar o mês";
   $("#k-fixos").textContent = fmt(totFixos);
   $("#k-fixos-pagos").textContent = `${fmt(totPagos)} pagos`;
   $("#k-var").textContent = fmt(totVar);
@@ -413,6 +421,71 @@ async function exportar() {
   }
 }
 
+function desenharOrcMes() {
+  const extras = (estado.ajustes || []).reduce((s, a) => s + Number(a.valor), 0);
+  $("#dlg-orc-titulo").textContent = `Orçamento de ${nomeMes(estado.comp).toLowerCase()}`;
+  $("#orc-resumo").textContent = `Base ${fmt(estado.orcamento)}` +
+    (extras ? ` ${extras > 0 ? "+" : "−"} ajustes ${fmt(Math.abs(extras))} = ${fmt(estado.orcamento + extras)} neste mês.` : ". Sem ajustes neste mês.") +
+    " O ajuste vale só para este mês.";
+  $("#lista-ajustes").replaceChildren(...((estado.ajustes || []).length
+    ? estado.ajustes.map((a) => el("li", {},
+      el("div", { class: "info" }, el("div", {}, a.motivo)),
+      el("span", { class: `valor ${Number(a.valor) > 0 ? "positivo" : "negativo"}` }, `${Number(a.valor) > 0 ? "+" : "−"} ${fmt(Math.abs(a.valor))}`),
+      el("button", {
+        class: "secundario", type: "button", "aria-label": `Remover ajuste ${a.motivo}`,
+        onclick: async () => {
+          if (!confirm(`Remover "${a.motivo}" de ${fmt(Math.abs(a.valor))} deste mês?`)) return;
+          try {
+            await store.removerAjuste(a.id);
+            estado.ajustes = estado.ajustes.filter((x) => x.id !== a.id);
+            desenharOrcMes();
+            desenharMes();
+            toast("Ajuste removido.");
+          } catch (e) {
+            falha(e);
+          }
+        },
+      }, "Remover")))
+    : [el("li", { class: "vazio" }, "Nenhum ajuste neste mês.")]));
+}
+
+function abrirOrcMes() {
+  const f = $("#form-ajuste");
+  f.reset();
+  $("#erro-ajuste").textContent = "";
+  $("#linha-motivo-outro").hidden = true;
+  estado.sinalAjuste = 1;
+  document.querySelectorAll("#sinal-ajuste button").forEach((b) => b.classList.toggle("sel", b.dataset.sinal === "1"));
+  desenharOrcMes();
+  $("#dlg-orc").showModal();
+}
+
+async function salvarAjuste(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  const erro = (m) => { $("#erro-ajuste").textContent = m; };
+  const valor = paraNumero(f.valor.value);
+  if (!(valor > 0)) return erro("Informe um valor maior que zero.");
+  const motivo = f.motivo.value === "__outro" ? f.motivo_outro.value.trim() : f.motivo.value;
+  if (!motivo) return erro("Escreva o motivo.");
+  const botao = f.querySelector("button[type=submit]");
+  botao.disabled = true;
+  try {
+    const novo = await store.criarAjuste({ competencia: estado.comp, valor: valor * estado.sinalAjuste, motivo });
+    estado.ajustes = [...(estado.ajustes || []), novo];
+    f.valor.value = "";
+    f.motivo_outro.value = "";
+    erro("");
+    desenharOrcMes();
+    desenharMes();
+    toast(`${motivo}: ${estado.sinalAjuste > 0 ? "+" : "−"} ${fmt(valor)} em ${nomeMes(estado.comp).toLowerCase()}.`);
+  } catch (e) {
+    erro("Não salvou: " + (e?.message || "erro"));
+  } finally {
+    botao.disabled = false;
+  }
+}
+
 function trocarAba(aba) {
   estado.aba = aba;
   ["mes", "fixos", "ajustes"].forEach((a) => { $(`#aba-${a}`).hidden = a !== aba; });
@@ -488,6 +561,20 @@ async function iniciar() {
     if (sel.value !== "__nova") { sel.dataset.anterior = sel.value; return; }
     const nome = await novaCategoria();
     montarSelectCategorias(sel, nome || sel.dataset.anterior);
+  });
+
+  $("#abrir-orc-mes").onclick = abrirOrcMes;
+  $("#fechar-orc").onclick = () => $("#dlg-orc").close();
+  $("#form-ajuste").addEventListener("submit", salvarAjuste);
+  $("#form-ajuste").motivo.addEventListener("change", (ev) => {
+    $("#linha-motivo-outro").hidden = ev.target.value !== "__outro";
+    if (ev.target.value === "Desconto no salário") $("#sinal-ajuste [data-sinal='-1']").click();
+  });
+  document.querySelectorAll("#sinal-ajuste button").forEach((b) => {
+    b.onclick = () => {
+      estado.sinalAjuste = Number(b.dataset.sinal);
+      document.querySelectorAll("#sinal-ajuste button").forEach((x) => x.classList.toggle("sel", x === b));
+    };
   });
 
   $("#nova-cat").onclick = async () => {

@@ -235,6 +235,30 @@ class SupabaseStore {
   removerCategoria(id) {
     return this.ok(this.db.from("categorias").delete().eq("id", id));
   }
+
+  async listarAjustes(comp) {
+    try {
+      return await this.ok(this.db.from("orcamento_ajustes").select("*").eq("competencia", comp).order("criado_em"));
+    } catch (e) {
+      if (/orcamento_ajustes/i.test(String(e?.message)) || erroDeRede(e)) return [];
+      throw e;
+    }
+  }
+
+  async criarAjuste(a) {
+    try {
+      return await this.ok(this.db.from("orcamento_ajustes").insert(a).select().single());
+    } catch (e) {
+      if (/orcamento_ajustes/i.test(String(e?.message)) && !erroDeRede(e)) {
+        throw new Error("O banco ainda não tem a tabela de ajustes: rode o 05-orcamento-do-mes.sql no Supabase.");
+      }
+      throw e;
+    }
+  }
+
+  removerAjuste(id) {
+    return this.ok(this.db.from("orcamento_ajustes").delete().eq("id", id));
+  }
 }
 
 class DemoStore {
@@ -385,6 +409,24 @@ class DemoStore {
   async removerCategoria(id) {
     const d = this.ler();
     d.categorias = (d.categorias || []).filter((c) => c.id !== id);
+    this.gravar(d);
+  }
+
+  async listarAjustes(comp) {
+    return (this.ler().ajustes || []).filter((a) => a.competencia === comp);
+  }
+
+  async criarAjuste(a) {
+    const d = this.ler();
+    const novo = { id: crypto.randomUUID(), criado_em: new Date().toISOString(), ...a };
+    d.ajustes = [...(d.ajustes || []), novo];
+    this.gravar(d);
+    return novo;
+  }
+
+  async removerAjuste(id) {
+    const d = this.ler();
+    d.ajustes = (d.ajustes || []).filter((a) => a.id !== id);
     this.gravar(d);
   }
 }

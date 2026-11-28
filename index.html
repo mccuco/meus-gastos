@@ -40,7 +40,7 @@
           <div class="barra"><div id="k-barra"></div></div>
           <small id="k-uso"></small>
         </div>
-        <div class="kpi"><span>Orçamento</span><strong id="k-orc"></strong></div>
+        <button class="kpi kpi-botao" id="abrir-orc-mes" type="button" aria-label="Ajustar o orçamento deste mês"><span>Orçamento ✎</span><strong id="k-orc"></strong><small id="k-orc-extra"></small></button>
         <div class="kpi"><span>Fixos</span><strong id="k-fixos"></strong><small id="k-fixos-pagos"></small></div>
         <div class="kpi"><span>Dia a dia</span><strong id="k-var"></strong><small id="k-var-qtd"></small></div>
       </div>
@@ -65,7 +65,8 @@
     <section id="aba-ajustes" class="tela" hidden>
       <h2>Ajustes</h2>
       <form id="form-orc" class="cartao">
-        <label>Orçamento do mês (R$)<input name="orc" inputmode="decimal" required></label>
+        <label>Orçamento-base, vale para todo mês (R$)<input name="orc" inputmode="decimal" required></label>
+        <p class="dica">Para somar hora extra, 13º ou 1/3 de férias num mês só, toque em "Orçamento" na tela do mês.</p>
         <button class="primario" type="submit">Salvar orçamento</button>
       </form>
       <div class="cartao">
@@ -143,6 +144,37 @@
         <button type="button" class="perigo" id="encerrar-fixo" hidden>Encerrar</button>
         <button type="button" class="secundario" id="cancelar-fixo">Cancelar</button>
         <button type="submit" class="primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-orc">
+    <form id="form-ajuste" method="dialog">
+      <h2 id="dlg-orc-titulo">Orçamento do mês</h2>
+      <p id="orc-resumo" class="dica"></p>
+      <ul id="lista-ajustes" class="lista cartao"></ul>
+      <label>Motivo
+        <select name="motivo">
+          <option>Hora extra</option>
+          <option>13º salário</option>
+          <option>1/3 de férias</option>
+          <option>Férias</option>
+          <option>Bônus / PLR</option>
+          <option>Renda extra</option>
+          <option>Desconto no salário</option>
+          <option value="__outro">Outro (escrever)</option>
+        </select>
+      </label>
+      <label id="linha-motivo-outro" hidden>Qual motivo<input name="motivo_outro" maxlength="60" autocomplete="off"></label>
+      <label>Valor (R$)<input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+      <fieldset class="chips" id="sinal-ajuste"><legend>Efeito no orçamento do mês</legend>
+        <button type="button" class="sel" data-sinal="1">Aumentar</button>
+        <button type="button" data-sinal="-1">Diminuir</button>
+      </fieldset>
+      <p class="erro" id="erro-ajuste" role="alert"></p>
+      <div class="acoes">
+        <button type="button" class="secundario" id="fechar-orc">Fechar</button>
+        <button type="submit" class="primario">Incluir no mês</button>
       </div>
     </form>
   </dialog>

@@ -67,6 +67,10 @@ h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: 
 .kpi strong { font-size: clamp(.78rem, 3.4vw, 1.05rem); font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -.01em; }
 .kpi small { font-size: .72rem; color: var(--suave); }
 .kpi.destaque { grid-column: 1 / -1; }
+.kpi-botao { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; outline-offset: 2px; }
+.kpi-botao span { color: var(--marca); }
+.lista li .positivo { color: var(--ok); }
+.lista li .negativo { color: var(--perigo); }
 .kpi.destaque strong { font-size: 1.8rem; }
 .kpi.destaque.negativo strong { color: var(--perigo); }
 
