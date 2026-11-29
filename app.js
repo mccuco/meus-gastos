@@ -486,9 +486,190 @@ async function salvarAjuste(ev) {
   }
 }
 
+function aplicarModulo(ligado) {
+  estado.mostrarContratos = !!ligado;
+  $(".abas [data-aba=contratos]").hidden = !ligado;
+  $("#chk-contratos").checked = !!ligado;
+  if (!ligado && estado.aba === "contratos") trocarAba("mes");
+}
+
+const IR_TETO = 0.275; // alíquota máxima da tabela progressiva do IRPF
+
+async function carregarContratos() {
+  try {
+    const [recs, contratos] = await Promise.all([store.listarRecebimentos(estado.comp), store.listarContratos()]);
+    estado.recebimentos = recs;
+    estado.contratos = contratos;
+    desenharContratos();
+  } catch (e) {
+    if (/contratos|recebimentos/i.test(String(e?.message))) toast("Rode o 06-contratos.sql no Supabase para usar este módulo.");
+    else falha(e);
+  }
+}
+
+function desenharContratos() {
+  const recs = estado.recebimentos || [];
+  const previsto = recs.reduce((s, r) => s + Number(r.valor), 0);
+  const recebido = recs.filter((r) => r.recebido).reduce((s, r) => s + Number(r.valor), 0);
+  $("#c-previsto").textContent = fmt(previsto);
+  $("#c-recebido").textContent = fmt(recebido);
+  $("#c-aberto").textContent = fmt(previsto - recebido);
+  $("#c-ir").textContent = recebido
+    ? `IR a separar, se a renda for tributada a 27,5% junto com o salário: uns ${fmt(recebido * IR_TETO)} (estimativa, sem deduções).`
+    : "";
+
+  $("#lista-receb").replaceChildren(...(recs.length
+    ? recs.sort((a, b) => String(a.contratos?.cliente).localeCompare(String(b.contratos?.cliente))).map((r) => el("li", {
+      class: r.recebido ? "pago" : "", onclick: (ev) => { if (ev.target.type !== "checkbox") abrirRecebimento(r); },
+    },
+    el("input", { type: "checkbox", checked: r.recebido, "aria-label": `Marcar ${r.contratos?.cliente} como recebido`,
+      onchange: (ev) => marcarRecebido(r, ev.target.checked) }),
+    el("div", { class: "info" }, el("div", {}, r.contratos?.cliente || "—"),
+      el("small", {}, r.recebido ? `recebido ${dataBR(r.recebido_em)}` : (r.previsto_em ? `previsto ${dataBR(r.previsto_em)}` : "a receber"))),
+    el("span", { class: "valor" }, fmt(r.valor))))
+    : [el("li", { class: "vazio" }, "Nenhum recebimento previsto neste mês.")]));
+
+  const contratos = estado.contratos || [];
+  $("#lista-contratos").replaceChildren(...(contratos.length
+    ? contratos.map((c) => {
+      const lista = c.recebimentos || [];
+      const feitos = lista.filter((r) => r.recebido).length;
+      const ultimo = lista.map((r) => r.competencia).sort().pop() || somaMeses(c.inicio, c.meses - 1);
+      const faltam = Math.round((new Date(ultimo + "T12:00:00") - new Date(competenciaDe(new Date()) + "T12:00:00")) / (30.44 * 864e5));
+      const aviso = !c.ativo ? "encerrado" : faltam < 0 ? "vencido" : faltam <= 2 ? `termina em ${faltam + 1} mês(es)` : "";
+      return el("li", { class: c.ativo ? "" : "encerrado", onclick: () => abrirContrato(c) },
+        el("div", { class: "info" }, el("div", {}, c.cliente),
+          el("small", {}, `${nomeMes(c.inicio).toLowerCase()} a ${nomeMes(ultimo).toLowerCase()} · ${feitos} de ${lista.length} recebidos`),
+          aviso ? el("small", { class: "alerta" }, ` · ${aviso}`) : ""),
+        el("span", { class: "valor" }, fmt(c.valor)));
+    })
+    : [el("li", { class: "vazio" }, "Nenhum contrato. Toque em + Novo contrato.")]));
+}
+
+async function marcarRecebido(r, recebido) {
+  try {
+    await store.atualizarRecebimento(r.id, { recebido, recebido_em: recebido ? (r.recebido_em || hojeISO()) : null });
+    toast(recebido ? `${r.contratos?.cliente}: recebido` : `${r.contratos?.cliente}: a receber`);
+    await carregarContratos();
+  } catch (e) {
+    falha(e);
+  }
+}
+
+function abrirRecebimento(r) {
+  estado.recebEditando = r;
+  const f = $("#form-receb");
+  f.reset();
+  $("#erro-receb").textContent = "";
+  $("#dlg-receb-titulo").textContent = `${r.contratos?.cliente || "Recebimento"} · ${nomeMes(r.competencia).toLowerCase()}`;
+  f.valor.value = Number(r.valor).toFixed(2).replace(".", ",");
+  f.recebido.checked = !!r.recebido;
+  f.data.value = r.recebido_em || "";
+  $("#dlg-receb").showModal();
+}
+
+async function salvarRecebimento(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  const valor = paraNumero(f.valor.value);
+  if (!(valor > 0)) { $("#erro-receb").textContent = "Informe um valor maior que zero."; return; }
+  const recebido = f.recebido.checked;
+  try {
+    await store.atualizarRecebimento(estado.recebEditando.id, {
+      valor, recebido, recebido_em: recebido ? (f.data.value || hojeISO()) : null,
+    });
+    $("#dlg-receb").close();
+    toast("Recebimento salvo.");
+    await carregarContratos();
+  } catch (e) {
+    $("#erro-receb").textContent = "Não salvou: " + (e?.message || "erro");
+  }
+}
+
+function abrirContrato(c = null) {
+  estado.contratoEditando = c;
+  const f = $("#form-contrato");
+  f.reset();
+  $("#erro-contrato").textContent = "";
+  $("#contrato-novo").hidden = !!c;
+  $("#contrato-editar").hidden = !c;
+  $("#encerrar-contrato").hidden = !c || !c.ativo;
+  $("#dlg-contrato-titulo").textContent = c ? c.cliente : "Novo contrato";
+  f.inicio.value = estado.comp.slice(0, 7);
+  f.a_partir.value = estado.comp.slice(0, 7);
+  if (c) {
+    const lista = c.recebimentos || [];
+    const ultimo = lista.map((r) => r.competencia).sort().pop();
+    f.valor_edit.value = Number(c.valor).toFixed(2).replace(".", ",");
+    $("#contrato-info").textContent = `${fmt(c.valor)} por mês · ${lista.filter((r) => r.recebido).length} de ${lista.length} recebidos · ` +
+      `vigência de ${nomeMes(c.inicio).toLowerCase()} a ${ultimo ? nomeMes(ultimo).toLowerCase() : "—"}` +
+      (c.observacao ? ` · ${c.observacao}` : "") + (c.ativo ? "" : " · encerrado");
+  }
+  $("#dlg-contrato").showModal();
+}
+
+async function salvarContrato(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  const erro = (m) => { $("#erro-contrato").textContent = m; };
+  const c = estado.contratoEditando;
+  const botao = f.querySelector("button[type=submit]");
+  botao.disabled = true;
+  try {
+    if (!c) {
+      const cliente = f.cliente.value.trim();
+      const valor = paraNumero(f.valor.value);
+      const meses = Number(f.meses.value);
+      if (!cliente) return erro("Informe o cliente.");
+      if (!(valor > 0)) return erro("Informe um valor maior que zero.");
+      if (!f.inicio.value) return erro("Informe o primeiro mês.");
+      if (!(meses >= 1 && meses <= 120)) return erro("Validade entre 1 e 120 meses.");
+      await store.criarContrato({
+        cliente, valor, inicio: `${f.inicio.value}-01`, meses,
+        dia: f.dia.value ? Number(f.dia.value) : null, observacao: f.obs.value.trim(),
+      });
+      toast(`${cliente}: ${meses} meses a receber lançados.`);
+    } else {
+      const valor = paraNumero(f.valor_edit.value);
+      const renovar = Number(f.renovar.value) || 0;
+      if (!(valor > 0)) return erro("Informe um valor maior que zero.");
+      if (valor !== Number(c.valor)) {
+        await store.reajustarContrato(c.id, valor, `${f.a_partir.value}-01`);
+        c.valor = valor;
+        toast("Novo valor aplicado nos meses ainda não recebidos.");
+      }
+      if (renovar > 0) {
+        const ate = await store.renovarContrato(c, renovar);
+        toast(`Renovado até ${nomeMes(ate).toLowerCase()}.`);
+      }
+    }
+    $("#dlg-contrato").close();
+    await carregarContratos();
+  } catch (e) {
+    erro("Não salvou: " + (e?.message || "erro"));
+  } finally {
+    botao.disabled = false;
+  }
+}
+
+async function encerrarContrato() {
+  const c = estado.contratoEditando;
+  const aPartir = `${$("#form-contrato").a_partir.value}-01`;
+  if (!confirm(`Encerrar o contrato de ${c.cliente}? Os meses ainda não recebidos a partir de ${nomeMes(aPartir).toLowerCase()} saem da lista. Os recebidos ficam.`)) return;
+  try {
+    await store.encerrarContrato(c.id, aPartir);
+    $("#dlg-contrato").close();
+    toast("Contrato encerrado.");
+    await carregarContratos();
+  } catch (e) {
+    falha(e);
+  }
+}
+
 function trocarAba(aba) {
   estado.aba = aba;
-  ["mes", "fixos", "ajustes"].forEach((a) => { $(`#aba-${a}`).hidden = a !== aba; });
+  ["mes", "fixos", "contratos", "ajustes"].forEach((a) => { $(`#aba-${a}`).hidden = a !== aba; });
+  if (aba === "contratos") carregarContratos();
   document.querySelectorAll(".abas button").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
   $("#novo-gasto").hidden = aba !== "mes";
   if (aba === "fixos") carregarFixos();
@@ -522,15 +703,42 @@ async function entrarNoApp() {
   $("#tela-login").hidden = true;
   $("#app").hidden = false;
   await sincronizar();
-  await Promise.all([carregarMes(), carregarCategorias()]);
+  await Promise.all([carregarMes(), carregarCategorias(), store.mostrarContratos().then(aplicarModulo)]);
 }
 
 async function iniciar() {
   $("#demo").hidden = !modoDemo;
   await store.iniciar();
 
-  $("#mes-ant").onclick = () => { estado.comp = somaMeses(estado.comp, -1); carregarMes(); };
-  $("#mes-prox").onclick = () => { estado.comp = somaMeses(estado.comp, 1); carregarMes(); };
+  const mudarMes = (n) => {
+    estado.comp = somaMeses(estado.comp, n);
+    carregarMes();
+    if (estado.aba === "contratos") carregarContratos();
+  };
+  $("#mes-ant").onclick = () => mudarMes(-1);
+  $("#mes-prox").onclick = () => mudarMes(1);
+
+  $("#chk-contratos").addEventListener("change", async (ev) => {
+    const ligar = ev.target.checked;
+    try {
+      await store.salvarMostrarContratos(ligar);
+      aplicarModulo(ligar);
+      toast(ligar ? "Módulo Contratos ligado." : "Módulo Contratos escondido.");
+    } catch (e) {
+      ev.target.checked = !ligar;
+      falha(e);
+    }
+  });
+  $("#novo-contrato").onclick = () => abrirContrato();
+  $("#cancelar-contrato").onclick = () => $("#dlg-contrato").close();
+  $("#encerrar-contrato").onclick = encerrarContrato;
+  $("#form-contrato").addEventListener("submit", salvarContrato);
+  $("#cancelar-receb").onclick = () => $("#dlg-receb").close();
+  $("#form-receb").addEventListener("submit", salvarRecebimento);
+  $("#form-receb").recebido.addEventListener("change", (ev) => {
+    const f = ev.target.form;
+    if (ev.target.checked && !f.data.value) f.data.value = hojeISO();
+  });
   $("#novo-gasto").onclick = () => abrirGasto();
   $("#form-gasto").addEventListener("submit", salvarGasto);
   $("#cancelar-gasto").onclick = () => $("#dlg-gasto").close();

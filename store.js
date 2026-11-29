@@ -259,6 +259,77 @@ class SupabaseStore {
   removerAjuste(id) {
     return this.ok(this.db.from("orcamento_ajustes").delete().eq("id", id));
   }
+
+  async mostrarContratos() {
+    try {
+      const r = await this.ok(this.db.from("config").select("mostrar_contratos").maybeSingle());
+      return !!r?.mostrar_contratos;
+    } catch {
+      return false;
+    }
+  }
+
+  async salvarMostrarContratos(valor) {
+    const s = await this.sessao();
+    try {
+      return await this.ok(this.db.from("config").upsert(
+        { user_id: s.user.id, mostrar_contratos: valor, atualizado_em: new Date().toISOString() },
+        { onConflict: "user_id" },
+      ));
+    } catch (e) {
+      if (/mostrar_contratos/i.test(String(e?.message))) {
+        throw new Error("O banco ainda não tem o módulo Contratos: rode o 06-contratos.sql no Supabase.");
+      }
+      throw e;
+    }
+  }
+
+  listarContratos() {
+    return this.ok(this.db.from("contratos").select("*, recebimentos(competencia, recebido)")
+      .order("ativo", { ascending: false }).order("cliente"));
+  }
+
+  criarContrato({ cliente, valor, inicio, meses, dia, observacao }) {
+    return this.ok(this.db.rpc("criar_contrato", {
+      p_cliente: cliente, p_valor: valor, p_inicio: inicio, p_meses: meses,
+      p_dia: dia || null, p_observacao: observacao || null,
+    }));
+  }
+
+  listarRecebimentos(comp) {
+    return this.ok(this.db.from("recebimentos").select("*, contratos(cliente)")
+      .eq("competencia", comp).order("previsto_em", { nullsFirst: false }));
+  }
+
+  atualizarRecebimento(id, patch) {
+    return this.ok(this.db.from("recebimentos").update(patch).eq("id", id));
+  }
+
+  async renovarContrato(contrato, meses) {
+    const ult = await this.ok(this.db.from("recebimentos").select("competencia")
+      .eq("contrato_id", contrato.id).order("competencia", { ascending: false }).limit(1));
+    const ultimo = ult[0]?.competencia || somaMeses(contrato.inicio, contrato.meses - 1);
+    const novos = [];
+    for (let i = 1; i <= meses; i++) {
+      const comp = somaMeses(ultimo, i);
+      novos.push({ contrato_id: contrato.id, competencia: comp, valor: contrato.valor, previsto_em: vencimentoDe(comp, contrato.dia_recebimento) });
+    }
+    await this.ok(this.db.from("recebimentos").insert(novos));
+    await this.ok(this.db.from("contratos").update({ meses: contrato.meses + meses, ativo: true }).eq("id", contrato.id));
+    return somaMeses(ultimo, meses);
+  }
+
+  async reajustarContrato(id, valor, aPartir) {
+    await this.ok(this.db.from("contratos").update({ valor }).eq("id", id));
+    await this.ok(this.db.from("recebimentos").update({ valor })
+      .eq("contrato_id", id).eq("recebido", false).gte("competencia", aPartir));
+  }
+
+  async encerrarContrato(id, aPartir) {
+    await this.ok(this.db.from("recebimentos").delete()
+      .eq("contrato_id", id).eq("recebido", false).gte("competencia", aPartir));
+    await this.ok(this.db.from("contratos").update({ ativo: false }).eq("id", id));
+  }
 }
 
 class DemoStore {
@@ -427,6 +498,82 @@ class DemoStore {
   async removerAjuste(id) {
     const d = this.ler();
     d.ajustes = (d.ajustes || []).filter((a) => a.id !== id);
+    this.gravar(d);
+  }
+
+  async mostrarContratos() { return !!this.ler().mostrarContratos; }
+
+  async salvarMostrarContratos(valor) {
+    const d = this.ler();
+    d.mostrarContratos = valor;
+    this.gravar(d);
+  }
+
+  async listarContratos() {
+    const d = this.ler();
+    return (d.contratos || []).map((c) => ({
+      ...c,
+      recebimentos: (d.recebimentos || []).filter((r) => r.contrato_id === c.id)
+        .map((r) => ({ competencia: r.competencia, recebido: r.recebido })),
+    })).sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.cliente.localeCompare(b.cliente));
+  }
+
+  async criarContrato({ cliente, valor, inicio, meses, dia, observacao }) {
+    const d = this.ler();
+    const base = competenciaDe(new Date(inicio + "T12:00:00"));
+    const c = { id: crypto.randomUUID(), cliente, valor, inicio: base, meses, dia_recebimento: dia || null,
+      observacao: observacao || null, ativo: true };
+    d.contratos = [...(d.contratos || []), c];
+    d.recebimentos = d.recebimentos || [];
+    for (let i = 0; i < meses; i++) {
+      const comp = somaMeses(base, i);
+      d.recebimentos.push({ id: crypto.randomUUID(), contrato_id: c.id, competencia: comp, valor,
+        previsto_em: vencimentoDe(comp, dia), recebido: false, recebido_em: null });
+    }
+    this.gravar(d);
+    return c.id;
+  }
+
+  async listarRecebimentos(comp) {
+    const d = this.ler();
+    return (d.recebimentos || []).filter((r) => r.competencia === comp).map((r) => ({
+      ...r, contratos: { cliente: (d.contratos || []).find((c) => c.id === r.contrato_id)?.cliente },
+    }));
+  }
+
+  async atualizarRecebimento(id, patch) {
+    const d = this.ler();
+    Object.assign(d.recebimentos.find((r) => r.id === id), patch);
+    this.gravar(d);
+  }
+
+  async renovarContrato(contrato, meses) {
+    const d = this.ler();
+    const ultimo = d.recebimentos.filter((r) => r.contrato_id === contrato.id).map((r) => r.competencia).sort().pop()
+      || somaMeses(contrato.inicio, contrato.meses - 1);
+    for (let i = 1; i <= meses; i++) {
+      const comp = somaMeses(ultimo, i);
+      d.recebimentos.push({ id: crypto.randomUUID(), contrato_id: contrato.id, competencia: comp, valor: contrato.valor,
+        previsto_em: vencimentoDe(comp, contrato.dia_recebimento), recebido: false, recebido_em: null });
+    }
+    const c = d.contratos.find((x) => x.id === contrato.id);
+    c.meses += meses;
+    c.ativo = true;
+    this.gravar(d);
+    return somaMeses(ultimo, meses);
+  }
+
+  async reajustarContrato(id, valor, aPartir) {
+    const d = this.ler();
+    d.contratos.find((c) => c.id === id).valor = valor;
+    d.recebimentos.filter((r) => r.contrato_id === id && !r.recebido && r.competencia >= aPartir).forEach((r) => { r.valor = valor; });
+    this.gravar(d);
+  }
+
+  async encerrarContrato(id, aPartir) {
+    const d = this.ler();
+    d.recebimentos = d.recebimentos.filter((r) => !(r.contrato_id === id && !r.recebido && r.competencia >= aPartir));
+    d.contratos.find((c) => c.id === id).ativo = false;
     this.gravar(d);
   }
 }

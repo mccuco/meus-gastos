@@ -1,6 +1,6 @@
 // Guarda as telas do app para abrir sem internet. Os dados não passam por aqui:
 // as chamadas ao Supabase vão sempre direto para a rede.
-const VERSAO = "meus-gastos-v5";
+const VERSAO = "meus-gastos-v6";
 const ARQUIVOS = [
   "./", "index.html", "style.css", "app.js", "store.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png",

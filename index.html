@@ -62,6 +62,23 @@
       <button class="primario largo" id="novo-fixo">+ Novo gasto fixo</button>
     </section>
 
+    <section id="aba-contratos" class="tela" hidden>
+      <div class="resumo resumo-contratos">
+        <div class="kpi"><span>Previsto no mês</span><strong id="c-previsto"></strong></div>
+        <div class="kpi"><span>Recebido</span><strong id="c-recebido"></strong></div>
+        <div class="kpi"><span>A receber</span><strong id="c-aberto"></strong></div>
+      </div>
+      <p class="dica" id="c-ir"></p>
+
+      <h2>Recebimentos do mês</h2>
+      <ul id="lista-receb" class="lista cartao"></ul>
+
+      <h2>Contratos</h2>
+      <ul id="lista-contratos" class="lista cartao"></ul>
+      <button class="primario largo" id="novo-contrato" type="button">+ Novo contrato</button>
+      <p class="dica">Este módulo não entra no orçamento de gastos. Para esconder, desligue em Ajustes.</p>
+    </section>
+
     <section id="aba-ajustes" class="tela" hidden>
       <h2>Ajustes</h2>
       <form id="form-orc" class="cartao">
@@ -78,6 +95,11 @@
           </select>
         </label>
         <button class="secundario" id="exportar">Baixar arquivo</button>
+      </div>
+      <h2>Módulos</h2>
+      <div class="cartao">
+        <label class="check"><input type="checkbox" id="chk-contratos"> Mostrar o módulo Contratos (receitas de clientes, com validade e baixa mês a mês)</label>
+        <p class="dica">Desligado, a aba some e nada muda nos gastos. Os dados continuam guardados.</p>
       </div>
       <h2>Minhas categorias</h2>
       <ul id="lista-cats" class="lista cartao"></ul>
@@ -100,6 +122,7 @@
     <nav class="abas">
       <button data-aba="mes" class="ativa">Mês</button>
       <button data-aba="fixos">Fixos</button>
+      <button data-aba="contratos" hidden>Contratos</button>
       <button data-aba="ajustes">Ajustes</button>
     </nav>
   </main>
@@ -175,6 +198,46 @@
       <div class="acoes">
         <button type="button" class="secundario" id="fechar-orc">Fechar</button>
         <button type="submit" class="primario">Incluir no mês</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-contrato">
+    <form id="form-contrato" method="dialog">
+      <h2 id="dlg-contrato-titulo">Novo contrato</h2>
+      <div id="contrato-novo">
+        <label>Cliente<input name="cliente" maxlength="80" autocomplete="off"></label>
+        <label>Valor por mês (R$)<input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+        <label>Primeiro mês a receber<input name="inicio" type="month"></label>
+        <label>Validade (meses)<input name="meses" type="number" min="1" max="120" value="12"></label>
+        <label>Dia previsto do recebimento (opcional)<input name="dia" type="number" min="1" max="31"></label>
+        <label>Observação (opcional)<input name="obs" maxlength="200" autocomplete="off"></label>
+      </div>
+      <div id="contrato-editar" hidden>
+        <p id="contrato-info" class="dica"></p>
+        <label>Renovar por mais meses<input name="renovar" type="number" min="0" max="120" value="0"></label>
+        <label>Novo valor por mês (R$)<input name="valor_edit" inputmode="decimal" autocomplete="off"></label>
+        <label>Valor e encerramento valem a partir de<input name="a_partir" type="month"></label>
+      </div>
+      <p class="erro" id="erro-contrato" role="alert"></p>
+      <div class="acoes">
+        <button type="button" class="perigo" id="encerrar-contrato" hidden>Encerrar</button>
+        <button type="button" class="secundario" id="cancelar-contrato">Cancelar</button>
+        <button type="submit" class="primario">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-receb">
+    <form id="form-receb" method="dialog">
+      <h2 id="dlg-receb-titulo">Recebimento</h2>
+      <label>Valor recebido (R$)<input name="valor" inputmode="decimal" autocomplete="off"></label>
+      <label class="check"><input name="recebido" type="checkbox"> Recebido</label>
+      <label>Data do recebimento<input name="data" type="date"></label>
+      <p class="erro" id="erro-receb" role="alert"></p>
+      <div class="acoes">
+        <button type="button" class="secundario" id="cancelar-receb">Cancelar</button>
+        <button type="submit" class="primario">Salvar</button>
       </div>
     </form>
   </dialog>
